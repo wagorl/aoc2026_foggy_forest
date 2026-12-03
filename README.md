@@ -1,0 +1,1 @@
+# aoc2026_foggy_forest
