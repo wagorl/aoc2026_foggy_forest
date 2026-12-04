@@ -1,6 +1,6 @@
 # aoc2026 - Foggy Forest Fun (Dec 3 / day 3)
 
-Cannot see the forest for all the trees? Me neither.
+Cannot see the forest for all the trees? Me neither. But maybe rotation helps? Let me give you some vectors ;)
 
 The input file shall be put in the root directory of the project (called input).
 

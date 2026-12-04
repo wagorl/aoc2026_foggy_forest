@@ -1,48 +1,37 @@
-use std::{error::Error, fs};
+use std::{collections::HashSet, env, error::Error, fs};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let contents = fs::read_to_string("input")?;
+    // 1 => first half of puzzle / 2 => second half of puzzle
+    let mode = env::args().nth(1).unwrap_or_else(|| "1".to_string());
 
-    let forest = read_forest_matrix(&contents)?;
-    let count = count_all_matches_in_forest(&forest);
+    let count = count_squares(&contents, &mode);
 
-    println!("Square tree matches in forest: {count}");
+    println!("Count of all squares: {count}");
 
     Ok(())
 }
 
-fn count_all_matches_in_forest(forest: &[Vec<char>]) -> usize {
-    let mut count = 0;
+type Point = (i32, i32);
 
-    for window in 2..=forest.len() {
-        let window = create_window_matrix(window).unwrap();
-        count += count_matches(&forest, &window);
+fn count_squares(forest: &str, mode: &str) -> usize {
+    let mut hashes: Vec<Point> = Vec::new();
+
+    for (y, line) in forest.lines().enumerate() {
+        for (x, ch) in line.trim().chars().enumerate() {
+            if ch == '#' {
+                hashes.push((x as i32, y as i32));
+            }
+        }
     }
 
-    count
-}
-
-fn count_matches(forest: &[Vec<char>], window: &[Vec<char>]) -> usize {
-    let size = window.len();
-
-    if size == 0
-        || window.iter().any(|row| row.len() != size)
-        || size > forest.len() {
-        return 0;
-    }
-
-    let last = size - 1;
+    // copy the vector as a hash set to improve square corner lookup from average O(n) -> O(1)
+    let hash_set : HashSet<Point> = hashes.iter().copied().collect();
     let mut count = 0;
 
-    for row in 0..=forest.len() - size {
-        for col in 0..=forest.len() - size {
-            let matches_here =
-                forest[row][col] == window[0][0]
-                && forest[row][col + last] == window[0][last]
-                && forest[row + last][col] == window[last][0]
-                && forest[row + last][col + last] == window[last][last];
-
-            if matches_here {
+    for (i, &first) in hashes.iter().enumerate() {
+        for &second in &hashes[i + 1..] {
+            if is_unique_square_for_diagonal(first, second, &hash_set, &mode) {
                 count += 1;
             }
         }
@@ -51,36 +40,41 @@ fn count_matches(forest: &[Vec<char>], window: &[Vec<char>]) -> usize {
     count
 }
 
-fn create_window_matrix(size: usize) -> Result<Vec<Vec<char>>, &'static str> {
-    if size < 2 {
-        return Err("window size must be at least 2");
+fn is_unique_square_for_diagonal(first: Point, second: Point, corner_candidates: &HashSet<Point>, mode: &str) -> bool {
+    let (x1, y1) = first;
+    let (x2, y2) = second;
+
+    let dx = x2 - x1;
+    let dy = y2 - y1;
+
+    // the first half of the puzzle requires the squares to not be rotated, meaning its diagonals have to be of the same length
+    if mode == "1" && dx.abs() != dy.abs() {
+        return false;
     }
 
-    let mut window = vec![vec!['.'; size]; size];
-    window[0][0] = '#';
-    window[0][size - 1] = '#';
-    window[size - 1][0] = '#';
-    window[size - 1][size - 1] = '#';
+    let nx3 = x1 + x2 - dy;
+    let ny3 = y1 + y2 + dx;
+    let nx4 = x1 + x2 + dy;
+    let ny4 = y1 + y2 - dx;
 
-    Ok(window)
+    if nx3 % 2 != 0 || ny3 % 2 != 0 || nx4 % 2 != 0 || ny4 % 2 != 0 {
+        return false;
+    }
+
+    // square does not fall in between grid points
+    let third = (nx3 / 2, ny3 / 2);
+    let fourth = (nx4 / 2, ny4 / 2);
+
+    if !corner_candidates.contains(&third) || !corner_candidates.contains(&fourth) {
+        return false;
+    }
+
+    // count only one of the square's two diagonals
+    ordered_pair(first, second) < ordered_pair(third, fourth)
 }
 
-fn read_forest_matrix(contents: &str) -> Result<Vec<Vec<char>>, &'static str> {
-    let matrix: Vec<Vec<char>> = contents
-        .lines()
-        .map(|line| line.chars().collect())
-        .collect();
-
-    let n = matrix.len();
-    if matrix.iter().any(|row| row.len() != n) {
-        // probably not really a precondition, but it simplifies algorithm later on
-        return Err("forest must have the same number of characters in every row, and rows must equal columns".into());
-    }
-    if n == 1 {
-        return Err("size of forest needs to be 2x2 or more");
-    }
-
-    Ok(matrix)
+fn ordered_pair(a: Point, b: Point) -> (Point, Point) {
+    if a < b { (a, b) } else { (b, a) }
 }
 
 #[cfg(test)]
@@ -88,114 +82,115 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_count_all_30_matches_in_all_tree_5by5_forest() {
-        let forest = vec![vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#']];
+    fn test_count_squares_empty() {
+        let forest = r#"...
+        ...
+        ..."#;
 
-        assert_eq!(30, count_all_matches_in_forest(&forest));
+        assert_eq!(0, count_squares(&forest, "2"));
     }
 
     #[test]
-    fn test_count_matches_no_match_window_2() {
-        let window = create_window_matrix(2).unwrap();
-        let forest = vec![vec!['#','.','.','#'], vec!['.','.','.','.'], vec!['.','.','.','.'], vec!['#','.','.','#']];
+    fn test_count_squares_2by2_all_hashes() {
+        let forest = r#"##
+        ##"#;
 
-        assert_eq!(0, count_matches(&forest, &window));
+        assert_eq!(1, count_squares(&forest, "2"));
     }
 
     #[test]
-    fn test_count_matches_one_match_window_4() {
-        let window = create_window_matrix(4).unwrap();
-        let forest = vec![vec!['#','.','.','#'], vec!['.','.','.','.'], vec!['.','.','.','.'], vec!['#','.','.','#']];
+    fn test_count_squares_2by2_missing_corner() {
+        let forest = r#"##
+        .#"#;
 
-        assert_eq!(1, count_matches(&forest, &window));
+        assert_eq!(0, count_squares(&forest, "2"));
     }
 
     #[test]
-    fn test_count_matches_one_matches_window_5() {
-        let window = create_window_matrix(5).unwrap();
-        let forest = vec![vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#']];
+    fn test_count_squares_3by3_all_hashes() {
+        let forest = r#"###
+        ###
+        ###"#;
 
-        assert_eq!(1, count_matches(&forest, &window));
+        assert_eq!(6, count_squares(&forest, "2"));
     }
 
     #[test]
-    fn test_count_matches_four_matches_window_4() {
-        let window = create_window_matrix(4).unwrap();
-        let forest = vec![vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#']];
+    fn test_count_squares_3by3_all_hashes_not_rotated() {
+        let forest = r#"###
+        ###
+        ###"#;
 
-        assert_eq!(4, count_matches(&forest, &window));
+        assert_eq!(5, count_squares(&forest, "1"));
     }
 
     #[test]
-    fn test_count_matches_nine_matches_window_3() {
-        let window = create_window_matrix(3).unwrap();
-        let forest = vec![vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#']];
+    fn test_count_squares_3by3_diamond() {
+        let forest = r#".#.
+        #.#
+        .#."#;
 
-        assert_eq!(9, count_matches(&forest, &window));
+        assert_eq!(1, count_squares(&forest, "2"));
     }
 
     #[test]
-    fn test_count_matches_sixteens_matches() {
-        let window = create_window_matrix(2).unwrap();
-        let forest = vec![vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#'], vec!['#','#','#','#','#']];
+    fn test_count_squares_3by3_diamond_not_rotated() {
+        let forest = r#".#.
+        #.#
+        .#."#;
 
-        assert_eq!(16, count_matches(&forest, &window));
+        assert_eq!(0, count_squares(&forest, "1"));
     }
 
     #[test]
-    fn test_count_matches_four_matches() {
-        let window = create_window_matrix(3).unwrap();
-        let forest = vec![vec!['#','.','#','.','#'], vec!['.','.','.','.','.'], vec!['#','.','#','.','#'], vec!['.','.','.','.','.'], vec!['#','.','#','.','#']];
+    fn test_count_squares_7by7_all_hashes() {
+        let forest = r#"#######
+        #######
+        #######
+        #######
+        #######
+        #######
+        #######"#;
 
-        assert_eq!(4, count_matches(&forest, &window));
+        assert_eq!(196, count_squares(&forest, "2"));
     }
 
     #[test]
-    fn test_create_window_matrix_size_4() {
-        let matrix = create_window_matrix(4).unwrap();
+    fn test_count_squares_7by7_all_hashes_not_rotated() {
+        let forest = r#"#######
+        #######
+        #######
+        #######
+        #######
+        #######
+        #######"#;
 
-        assert_eq!(matrix, vec![vec!['#','.','.','#'], vec!['.','.','.','.'], vec!['.','.','.','.'], vec!['#','.','.','#']]);
+        assert_eq!(91, count_squares(&forest, "1"));
     }
 
     #[test]
-    fn test_create_window_matrix_size_3() {
-        let matrix = create_window_matrix(3).unwrap();
+    fn test_count_squares_7by7_only_one_diagonal() {
+        let forest = r#"#......
+        .......
+        .......
+        .......
+        .......
+        .......
+        ......#"#;
 
-        assert_eq!(matrix, vec![vec!['#','.','#'], vec!['.','.','.'], vec!['#','.','#']]);
+        assert_eq!(0, count_squares(&forest, "2"));
     }
 
     #[test]
-    fn test_create_window_matrix_size_2() {
-        let matrix = create_window_matrix(2).unwrap();
+    fn test_count_squares_7by7_two_diagonals() {
+        let forest = r#"#.....#
+        .......
+        .......
+        .......
+        .......
+        .......
+        #.....#"#;
 
-        assert_eq!(matrix, vec![vec!['#','#'], vec!['#','#']]);
-    }
-
-    #[test]
-    fn test_create_window_matrix_size_too_small() {
-        let result = create_window_matrix(1);
-
-        assert_eq!(result, Err("window size must be at least 2"));
-    }
-
-    #[test]
-    fn test_read_forest_matrix_too_small() {
-        let result = read_forest_matrix("1\n");
-
-        assert_eq!(result, Err("size of forest needs to be 2x2 or more"));
-    }
-
-    #[test]
-    fn test_read_forest_matrix_2x2() {
-        let matrix = read_forest_matrix("11\n11\n").unwrap();
-
-        assert_eq!(matrix, vec![vec!['1','1'], vec!['1','1']]);
-    }
-
-    #[test]
-    fn test_read_forest_matrix_non_square() {
-        let result = read_forest_matrix("111\n111\n");
-
-        assert_eq!(result, Err("forest must have the same number of characters in every row, and rows must equal columns"));
+        assert_eq!(1, count_squares(&forest, "2"));
     }
 }
